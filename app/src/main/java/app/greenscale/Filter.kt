@@ -145,6 +145,22 @@ object Prefs {
     fun scanlines(c: Context) = sp(c).getInt("scanlines", 15)
     fun setScanlines(c: Context, v: Int) = sp(c).edit().putInt("scanlines", v).apply()
 
+    /** Bande de balayage animée. */
+    fun roll(c: Context) = sp(c).getBoolean("roll", true)
+    fun setRoll(c: Context, v: Boolean) = sp(c).edit().putBoolean("roll", v).apply()
+
+    /** Durée d'un passage de la bande, en secondes (petit = rapide). */
+    fun rollSpeed(c: Context) = sp(c).getInt("roll_speed", 8)
+    fun setRollSpeed(c: Context, v: Int) = sp(c).edit().putInt("roll_speed", v).apply()
+
+    /** Éclat de la bande, en %. */
+    fun rollIntensity(c: Context) = sp(c).getInt("roll_intensity", 10)
+    fun setRollIntensity(c: Context, v: Int) = sp(c).edit().putInt("roll_intensity", v).apply()
+
+    /** Amplitude du scintillement, en %. */
+    fun flicker(c: Context) = sp(c).getInt("flicker", 0)
+    fun setFlicker(c: Context, v: Int) = sp(c).edit().putInt("flicker", v).apply()
+
     fun isActive(c: Context) = sp(c).getBoolean("active", false)
     fun setActive(c: Context, v: Boolean) = sp(c).edit().putBoolean("active", v).apply()
 }

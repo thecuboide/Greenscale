@@ -42,6 +42,10 @@ class MainActivity : Activity() {
     private val sliderSyncs = mutableListOf<() -> Unit>()
     private val modeViews = mutableMapOf<Int, TextView>()
     private lateinit var amberButton: TextView
+    private lateinit var rollButton: TextView
+    private lateinit var speedLabel: TextView
+    private lateinit var rollLabel: TextView
+    private lateinit var flickerLabel: TextView
 
     private val onBinder = Shizuku.OnBinderReceivedListener { runOnUiThread { refresh() } }
     private val onBinderDead = Shizuku.OnBinderDeadListener { runOnUiThread { refresh() } }
@@ -154,6 +158,10 @@ class MainActivity : Activity() {
         Prefs.setWhite(this, 100)
         Prefs.setBlack(this, 4)
         Prefs.setScanlines(this, 15)
+        Prefs.setRoll(this, true)
+        Prefs.setRollSpeed(this, 8)
+        Prefs.setRollIntensity(this, 10)
+        Prefs.setFlicker(this, 0)
         runCatching { Filter.applySystem(this) }
         applyLive()
         refresh()
@@ -195,6 +203,12 @@ class MainActivity : Activity() {
         whiteLabel.text = "LUMINOSITÉ .......... ${Prefs.white(this)} %"
         blackLabel.text = "LUEUR DES NOIRS ..... ${Prefs.black(this)} %"
         scanLabel.text = "LIGNES DE BALAYAGE .. ${Prefs.scanlines(this)} %"
+        val roll = Prefs.roll(this)
+        rollButton.text = (if (roll) "[x] " else "[ ] ") + "Bande de balayage animée"
+        style(rollButton, inverted = roll)
+        speedLabel.text = "VITESSE ............. ${Prefs.rollSpeed(this)} s / passage"
+        rollLabel.text = "ÉCLAT DE LA BANDE ... ${Prefs.rollIntensity(this)} %"
+        flickerLabel.text = "SCINTILLEMENT ....... ${Prefs.flicker(this)} %"
         sliderSyncs.forEach { it() }
 
         runCatching {
@@ -268,6 +282,31 @@ class MainActivity : Activity() {
             Prefs.setScanlines(this, it); applyLive(); refresh()
         }, block(top = 6))
 
+        col.addView(text("ANIMATION", 13f, DIM), block(top = 26))
+        rollButton = button("") {
+            Prefs.setRoll(this, !Prefs.roll(this)); applyLive(); refresh()
+        }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+        col.addView(rollButton, block(top = 8))
+
+        speedLabel = text("", 14f)
+        col.addView(speedLabel, block(top = 18))
+        col.addView(text("rapide  <->  lent", 11f, DIM))
+        col.addView(slider(2, 20, 1, { Prefs.rollSpeed(this) }) {
+            Prefs.setRollSpeed(this, it); applyLive(); refresh()
+        }, block(top = 6))
+
+        rollLabel = text("", 14f)
+        col.addView(rollLabel, block(top = 18))
+        col.addView(slider(0, 30, 1, { Prefs.rollIntensity(this) }) {
+            Prefs.setRollIntensity(this, it); applyLive(); refresh()
+        }, block(top = 6))
+
+        flickerLabel = text("", 14f)
+        col.addView(flickerLabel, block(top = 18))
+        col.addView(slider(0, 10, 1, { Prefs.flicker(this) }) {
+            Prefs.setFlicker(this, it); applyLive(); refresh()
+        }, block(top = 6))
+
         col.addView(button("[ RÉGLAGES PAR DÉFAUT ]") { resetSettings() }, block(top = 18))
 
         toggleButton = button("") { toggle() }.apply { textSize = 18f }
@@ -284,7 +323,9 @@ class MainActivity : Activity() {
                     "• L'Éclairage nocturne est utilisé pour l'ambre : tes réglages\n" +
                     "  habituels sont restaurés quand tu désactives le filtre.\n" +
                     "• L'intensité de la correction se règle dans Paramètres →\n" +
-                    "  Accessibilité → Correction des couleurs.",
+                    "  Accessibilité → Correction des couleurs.\n" +
+                    "• L'animation consomme de la batterie : elle s'arrête écran\n" +
+                    "  éteint, et tu peux la couper avec la case ci-dessus.",
                 12f, DIM
             ),
             block(top = 28)
