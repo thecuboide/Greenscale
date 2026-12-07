@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Accordée une seule fois via Shizuku (pm grant) : permet d'activer les niveaux de gris. -->
+    <!-- Accordée une seule fois via Shizuku (pm grant) : niveaux de gris + Éclairage nocturne. -->
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
@@ -24,7 +24,7 @@
         <service
             android:name=".OverlayService"
             android:exported="true"
-            android:label="Greenscale (voile vert)"
+            android:label="Greenscale (effets écran)"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />

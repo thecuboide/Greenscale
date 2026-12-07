@@ -33,7 +33,7 @@ class FilterTileService : TileService() {
         tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.label = "Greenscale"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = if (active) Prefs.preset(this).label else "Désactivé"
+            tile.subtitle = if (active) "Ambre" else "Désactivé"
         }
         tile.updateTile()
     }

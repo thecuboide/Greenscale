@@ -1,12 +1,20 @@
 # Greenscale
 
 Filtre d'écran monochrome pour Android, style terminal des années 90.
-Sans root : l'app active le mode niveaux de gris d'Android, puis pose par-dessus tout l'écran un voile coloré semi-transparent (service d'accessibilité). Shizuku ne sert qu'une fois, pour accorder la permission WRITE_SECURE_SETTINGS.
+Mode ambre, sans root :
+
+1. niveaux de gris d'Android (correction des couleurs, monochromie) ;
+2. Éclairage nocturne : Android l'applique après le gris (matrices composées par niveau croissant, 100 = nuit, 200 = gris), ce qui teinte l'image monochrome en ambre ;
+3. calque d'accessibilité, appliqué avant le gris : luminosité, lueur des noirs, lignes de balayage.
+
+Shizuku ne sert qu'une fois, pour accorder la permission WRITE_SECURE_SETTINGS.
+
+Un vrai vert est impossible sans root : la matrice de l'Éclairage nocturne garde toujours le rouge à 100 %.
 
 ## Fonctions
 
-- Teintes : vert launcher, vert phosphore P1, ambre P3
-- Réglage de l'intensité du voile, appliqué en direct
+- Curseurs : teinte (température), luminosité, lueur des noirs, lignes de balayage
+- Réglages Éclairage nocturne de l'utilisateur restaurés à la désactivation
 - Reste actif après un redémarrage
 - Tuile Réglages rapides pour activer ou couper le filtre en un appui
 - Interface rétro assortie au launcher
@@ -21,7 +29,7 @@ L'APK est signé avec une clé fixe (`app/greenscale.keystore.b64`, créée à l
 
 1. Lance Shizuku (débogage sans fil).
 2. Ouvre Greenscale → **Accorder la permission** (une seule fois).
-3. Choisis une teinte → **Activer le filtre**.
+3. **Activer le filtre**, puis ajuste les curseurs.
 4. Ajoute la tuile « Greenscale » dans les Réglages rapides.
 
 ## Pourquoi pas une vraie matrice de couleur ?

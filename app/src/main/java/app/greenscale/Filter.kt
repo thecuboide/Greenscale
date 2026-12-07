@@ -6,42 +6,86 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.Settings
 
-/** Couleur du voile posé par-dessus l'écran en niveaux de gris. */
-data class Preset(val id: String, val label: String, val color: Int)
-
 /**
- * Mode sans root :
- * 1. niveaux de gris d'Android (correction des couleurs, mode monochromie) ;
- * 2. voile coloré semi-transparent affiché par le service d'accessibilité.
+ * Mode ambre sans root, entièrement par réglages système :
+ * 1. niveaux de gris (correction des couleurs, monochromie) ;
+ * 2. Éclairage nocturne, appliqué par Android APRÈS le gris : il teinte l'image en ambre ;
+ * 3. calque d'accessibilité (avant le gris) : luminosité, lueur des noirs, lignes de balayage.
  */
 object Filter {
-
-    val PRESETS = listOf(
-        Preset("launcher", "Vert launcher", 0xFF1FA544.toInt()),
-        Preset("p1", "Vert phosphore P1", 0xFF00C83C.toInt()),
-        Preset("amber", "Ambre P3", 0xFFFF9A00.toInt()),
-    )
 
     private const val DALTONIZER_ENABLED = "accessibility_display_daltonizer_enabled"
     private const val DALTONIZER_MODE = "accessibility_display_daltonizer"
     private const val MODE_MONOCHROMACY = 0
 
+    private const val NIGHT_ACTIVATED = "night_display_activated"
+    private const val NIGHT_TEMPERATURE = "night_display_color_temperature"
+    private const val NIGHT_AUTO_MODE = "night_display_auto_mode"
+
+    const val TEMP_MIN = 1800
+    const val TEMP_MAX = 4200
+
     fun hasPermission(c: Context) =
         c.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
 
     fun enable(c: Context) {
-        val r = c.contentResolver
-        Settings.Secure.putInt(r, DALTONIZER_MODE, MODE_MONOCHROMACY)
-        Settings.Secure.putInt(r, DALTONIZER_ENABLED, 1)
-        ensureOverlayServiceEnabled(c)
+        saveNightLightOnce(c)
         Prefs.setActive(c, true)
+        applySystem(c)
+        ensureOverlayServiceEnabled(c)
         OverlayService.instance?.refresh()
     }
 
     fun disable(c: Context) {
-        Settings.Secure.putInt(c.contentResolver, DALTONIZER_ENABLED, 0)
+        val r = c.contentResolver
+        Settings.Secure.putInt(r, DALTONIZER_ENABLED, 0)
+        restoreNightLight(c)
         Prefs.setActive(c, false)
         OverlayService.instance?.refresh()
+    }
+
+    /** (Ré)applique gris + Éclairage nocturne. Appelé aussi au démarrage du service. */
+    fun applySystem(c: Context) {
+        if (!Prefs.isActive(c) || !hasPermission(c)) return
+        val r = c.contentResolver
+        Settings.Secure.putInt(r, DALTONIZER_MODE, MODE_MONOCHROMACY)
+        Settings.Secure.putInt(r, DALTONIZER_ENABLED, 1)
+        Settings.Secure.putInt(r, NIGHT_AUTO_MODE, 0) // pas de programmation : reste allumé
+        Settings.Secure.putInt(r, NIGHT_TEMPERATURE, Prefs.temperature(c))
+        Settings.Secure.putInt(r, NIGHT_ACTIVATED, 1)
+    }
+
+    fun applyTemperature(c: Context) {
+        if (!Prefs.isActive(c) || !hasPermission(c)) return
+        Settings.Secure.putInt(c.contentResolver, NIGHT_TEMPERATURE, Prefs.temperature(c))
+    }
+
+    // --- Sauvegarde / restauration des réglages Éclairage nocturne de l'utilisateur ---
+
+    private fun saveNightLightOnce(c: Context) {
+        val sp = Prefs.sp(c)
+        if (sp.getBoolean("night_saved", false)) return
+        val r = c.contentResolver
+        sp.edit()
+            .putBoolean("night_saved", true)
+            .putInt("night_activated", Settings.Secure.getInt(r, NIGHT_ACTIVATED, 0))
+            .putInt("night_temperature", Settings.Secure.getInt(r, NIGHT_TEMPERATURE, -1))
+            .putInt("night_auto", Settings.Secure.getInt(r, NIGHT_AUTO_MODE, 0))
+            .apply()
+    }
+
+    private fun restoreNightLight(c: Context) {
+        val sp = Prefs.sp(c)
+        val r = c.contentResolver
+        if (!sp.getBoolean("night_saved", false)) {
+            Settings.Secure.putInt(r, NIGHT_ACTIVATED, 0)
+            return
+        }
+        val temp = sp.getInt("night_temperature", -1)
+        if (temp > 0) Settings.Secure.putInt(r, NIGHT_TEMPERATURE, temp)
+        Settings.Secure.putInt(r, NIGHT_AUTO_MODE, sp.getInt("night_auto", 0))
+        Settings.Secure.putInt(r, NIGHT_ACTIVATED, sp.getInt("night_activated", 0))
+        sp.edit().putBoolean("night_saved", false).apply()
     }
 
     /** Active notre service d'accessibilité (inutile de passer par les réglages d'Android). */
@@ -62,18 +106,23 @@ object Filter {
 }
 
 object Prefs {
-    private fun sp(c: Context) = c.getSharedPreferences("greenscale", Context.MODE_PRIVATE)
+    fun sp(c: Context) = c.getSharedPreferences("greenscale", Context.MODE_PRIVATE)
 
-    fun preset(c: Context): Preset {
-        val id = sp(c).getString("preset", "launcher")
-        return Filter.PRESETS.firstOrNull { it.id == id } ?: Filter.PRESETS[0]
-    }
+    /** Température de l'Éclairage nocturne (K) : bas = orange profond, haut = jaune pâle. */
+    fun temperature(c: Context) = sp(c).getInt("temperature", 2400)
+    fun setTemperature(c: Context, v: Int) = sp(c).edit().putInt("temperature", v).apply()
 
-    fun setPreset(c: Context, id: String) = sp(c).edit().putString("preset", id).apply()
+    /** Luminosité du blanc, en %. */
+    fun white(c: Context) = sp(c).getInt("white", 100)
+    fun setWhite(c: Context, v: Int) = sp(c).edit().putInt("white", v).apply()
 
-    /** Opacité du voile, en %. */
-    fun intensity(c: Context) = sp(c).getInt("intensity", 40)
-    fun setIntensity(c: Context, v: Int) = sp(c).edit().putInt("intensity", v).apply()
+    /** Lueur des noirs (le « noir » d'un vieux tube n'est jamais totalement noir), en %. */
+    fun black(c: Context) = sp(c).getInt("black", 4)
+    fun setBlack(c: Context, v: Int) = sp(c).edit().putInt("black", v).apply()
+
+    /** Opacité des lignes de balayage, en %. */
+    fun scanlines(c: Context) = sp(c).getInt("scanlines", 15)
+    fun setScanlines(c: Context, v: Int) = sp(c).edit().putInt("scanlines", v).apply()
 
     fun isActive(c: Context) = sp(c).getBoolean("active", false)
     fun setActive(c: Context, v: Boolean) = sp(c).edit().putBoolean("active", v).apply()
