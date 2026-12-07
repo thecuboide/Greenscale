@@ -16,16 +16,15 @@ class FilterTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val turnOn = !Prefs.isActive(this)
-        ShizukuBridge.whenReady(1500) { ready ->
-            if (!ready || ShizukuBridge.state() != ShizukuBridge.State.READY) {
-                openApp()
-                return@whenReady
-            }
-            val result = runCatching { if (turnOn) Filter.enable(this) else Filter.disable(this) }
-            if (result.isFailure) openApp()
-            updateTile()
+        if (!Filter.hasPermission(this)) {
+            openApp()
+            return
         }
+        val result = runCatching {
+            if (Prefs.isActive(this)) Filter.disable(this) else Filter.enable(this)
+        }
+        if (result.isFailure) openApp()
+        updateTile()
     }
 
     private fun updateTile() {
@@ -39,7 +38,7 @@ class FilterTileService : TileService() {
         tile.updateTile()
     }
 
-    /** Shizuku pas prêt ou erreur : on ouvre l'app, qui affiche le diagnostic. */
+    /** Permission manquante ou erreur : on ouvre l'app, qui affiche le diagnostic. */
     private fun openApp() {
         val intent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (Build.VERSION.SDK_INT >= 34) {

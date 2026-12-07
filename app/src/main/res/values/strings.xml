@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_desc">Affiche le voile vert de Greenscale par-dessus tout l\'écran. Ce service ne lit aucun contenu et ne capture aucune saisie.</string>
+</resources>

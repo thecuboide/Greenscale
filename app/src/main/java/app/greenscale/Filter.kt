@@ -1,56 +1,63 @@
 package app.greenscale
 
+import android.Manifest
+import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
 import android.provider.Settings
 
-/** Une teinte d'écran : couleur du "phosphore" quand le pixel est blanc. */
-data class Preset(val id: String, val label: String, val r: Float, val g: Float, val b: Float)
+/** Couleur du voile posé par-dessus l'écran en niveaux de gris. */
+data class Preset(val id: String, val label: String, val color: Int)
 
+/**
+ * Mode sans root :
+ * 1. niveaux de gris d'Android (correction des couleurs, mode monochromie) ;
+ * 2. voile coloré semi-transparent affiché par le service d'accessibilité.
+ */
 object Filter {
 
     val PRESETS = listOf(
-        Preset("launcher", "Vert launcher", 0.42f, 0.88f, 0.54f),
-        Preset("p1", "Vert phosphore P1", 0.20f, 1.00f, 0.30f),
-        Preset("amber", "Ambre P3", 1.00f, 0.69f, 0.00f),
-        Preset("mono", "Noir et blanc", 1.00f, 1.00f, 1.00f),
+        Preset("launcher", "Vert launcher", 0xFF1FA544.toInt()),
+        Preset("p1", "Vert phosphore P1", 0xFF00C83C.toInt()),
+        Preset("amber", "Ambre P3", 0xFFFF9A00.toInt()),
     )
 
-    // Luminance perçue (Rec. 709), comme le mode niveaux de gris d'Android.
-    private val LUM = floatArrayOf(0.2126f, 0.7152f, 0.0722f)
+    private const val DALTONIZER_ENABLED = "accessibility_display_daltonizer_enabled"
+    private const val DALTONIZER_MODE = "accessibility_display_daltonizer"
+    private const val MODE_MONOCHROMACY = 0
 
-    /**
-     * Matrice 4x4 en ordre colonne (format attendu par SurfaceFlinger, transaction 1015).
-     * sortie = teinte * (noirs + luminance * (max - noirs))
-     *
-     * @param gainPct luminosité du blanc, 50..100 %
-     * @param liftPct éclat des noirs, 0..15 %
-     */
-    fun matrix(p: Preset, gainPct: Int, liftPct: Int): FloatArray {
-        val gain = gainPct / 100f
-        val lift = liftPct / 100f
-        val tint = floatArrayOf(p.r, p.g, p.b)
-        val m = FloatArray(16)
-        for (col in 0..2) {
-            for (row in 0..2) {
-                m[col * 4 + row] = LUM[col] * tint[row] * (gain - lift)
-            }
-        }
-        // Colonne 4 : décalage constant (noirs légèrement teintés), alpha = 1.
-        m[12] = tint[0] * lift
-        m[13] = tint[1] * lift
-        m[14] = tint[2] * lift
-        m[15] = 1f
-        return m
-    }
+    fun hasPermission(c: Context) =
+        c.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
 
     fun enable(c: Context) {
-        ShizukuBridge.setColorMatrix(matrix(Prefs.preset(c), Prefs.gain(c), Prefs.lift(c)))
+        val r = c.contentResolver
+        Settings.Secure.putInt(r, DALTONIZER_MODE, MODE_MONOCHROMACY)
+        Settings.Secure.putInt(r, DALTONIZER_ENABLED, 1)
+        ensureOverlayServiceEnabled(c)
         Prefs.setActive(c, true)
+        OverlayService.instance?.refresh()
     }
 
     fun disable(c: Context) {
-        ShizukuBridge.setColorMatrix(null)
+        Settings.Secure.putInt(c.contentResolver, DALTONIZER_ENABLED, 0)
         Prefs.setActive(c, false)
+        OverlayService.instance?.refresh()
+    }
+
+    /** Active notre service d'accessibilité (inutile de passer par les réglages d'Android). */
+    private fun ensureOverlayServiceEnabled(c: Context) {
+        val r = c.contentResolver
+        val cn = ComponentName(c, OverlayService::class.java)
+        val full = cn.flattenToString()
+        val short = cn.flattenToShortString()
+        val current = Settings.Secure.getString(r, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+        val list = current.split(':').filter { it.isNotBlank() }
+        if (list.none { it.equals(full, true) || it.equals(short, true) }) {
+            Settings.Secure.putString(
+                r, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, (list + full).joinToString(":")
+            )
+        }
+        Settings.Secure.putInt(r, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
     }
 }
 
@@ -64,22 +71,10 @@ object Prefs {
 
     fun setPreset(c: Context, id: String) = sp(c).edit().putString("preset", id).apply()
 
-    fun gain(c: Context) = sp(c).getInt("gain", 96)
-    fun setGain(c: Context, v: Int) = sp(c).edit().putInt("gain", v).apply()
+    /** Opacité du voile, en %. */
+    fun intensity(c: Context) = sp(c).getInt("intensity", 40)
+    fun setIntensity(c: Context, v: Int) = sp(c).edit().putInt("intensity", v).apply()
 
-    fun lift(c: Context) = sp(c).getInt("lift", 5)
-    fun setLift(c: Context, v: Int) = sp(c).edit().putInt("lift", v).apply()
-
-    /** Le filtre disparaît au redémarrage : on mémorise le numéro de démarrage où il a été posé. */
-    fun isActive(c: Context): Boolean {
-        val s = sp(c)
-        return s.getBoolean("active", false) && s.getInt("boot", -2) == bootCount(c)
-    }
-
-    fun setActive(c: Context, v: Boolean) {
-        sp(c).edit().putBoolean("active", v).putInt("boot", bootCount(c)).apply()
-    }
-
-    private fun bootCount(c: Context): Int =
-        Settings.Global.getInt(c.contentResolver, Settings.Global.BOOT_COUNT, -1)
+    fun isActive(c: Context) = sp(c).getBoolean("active", false)
+    fun setActive(c: Context, v: Boolean) = sp(c).edit().putBoolean("active", v).apply()
 }

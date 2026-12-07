@@ -1,21 +1,13 @@
 package app.greenscale
 
 import android.content.pm.PackageManager
-import android.os.Handler
-import android.os.Looper
-import android.os.Parcel
 import rikka.shizuku.Shizuku
-import rikka.shizuku.ShizukuBinderWrapper
-import rikka.shizuku.SystemServiceHelper
 
 /**
- * Envoie la matrice de couleur à SurfaceFlinger avec les droits "shell" de Shizuku.
- * Équivalent de : service call SurfaceFlinger 1015 i32 1 f ... (16 valeurs)
+ * Shizuku ne sert qu'une fois : accorder à l'app la permission WRITE_SECURE_SETTINGS
+ * (équivalent de « adb shell pm grant app.greenscale android.permission.WRITE_SECURE_SETTINGS »).
  */
 object ShizukuBridge {
-
-    private const val SF_TRANSACTION_COLOR_MATRIX = 1015
-    private const val SF_DESCRIPTOR = "android.ui.ISurfaceComposer"
 
     enum class State { NOT_RUNNING, NO_PERMISSION, UNSUPPORTED, READY }
 
@@ -30,49 +22,22 @@ object ShizukuBridge {
         State.NOT_RUNNING
     }
 
-    /** @param m 16 valeurs, ou null pour retirer le filtre. Lève une exception en cas d'échec. */
-    fun setColorMatrix(m: FloatArray?) {
-        require(m == null || m.size == 16)
-        val raw = SystemServiceHelper.getSystemService("SurfaceFlinger")
-            ?: throw IllegalStateException("service SurfaceFlinger introuvable")
-        val binder = ShizukuBinderWrapper(raw)
-        val data = Parcel.obtain()
-        val reply = Parcel.obtain()
-        try {
-            data.writeInterfaceToken(SF_DESCRIPTOR)
-            if (m != null) {
-                data.writeInt(1)
-                for (v in m) data.writeFloat(v)
-            } else {
-                data.writeInt(0)
-            }
-            val ok = binder.transact(SF_TRANSACTION_COLOR_MATRIX, data, reply, 0)
-            if (!ok) throw IllegalStateException("SurfaceFlinger a refusé la transaction 1015")
-        } finally {
-            data.recycle()
-            reply.recycle()
-        }
+    /** Lance une commande avec les droits shell. Bloquant : à appeler hors du thread principal. */
+    fun exec(vararg cmd: String): Pair<Int, String> {
+        val method = Shizuku::class.java.getDeclaredMethod(
+            "newProcess",
+            Array<String>::class.java,
+            Array<String>::class.java,
+            String::class.java
+        )
+        method.isAccessible = true
+        val process = method.invoke(null, arrayOf(*cmd), null, null) as Process
+        val out = process.inputStream.bufferedReader().readText()
+        val err = process.errorStream.bufferedReader().readText()
+        val code = process.waitFor()
+        return code to (out + err).trim()
     }
 
-    /** Attend que le binder Shizuku arrive (au lancement de l'app il met parfois un instant). */
-    fun whenReady(timeoutMs: Long, callback: (Boolean) -> Unit) {
-        if (Shizuku.pingBinder()) {
-            callback(true)
-            return
-        }
-        val main = Handler(Looper.getMainLooper())
-        var done = false
-        var listener: Shizuku.OnBinderReceivedListener? = null
-        val finish = { ok: Boolean ->
-            if (!done) {
-                done = true
-                listener?.let { Shizuku.removeBinderReceivedListener(it) }
-                callback(ok)
-            }
-        }
-        val l = Shizuku.OnBinderReceivedListener { main.post { finish(true) } }
-        listener = l
-        Shizuku.addBinderReceivedListenerSticky(l)
-        main.postDelayed({ finish(false) }, timeoutMs)
-    }
+    fun grantSecureSettings(packageName: String): Pair<Int, String> =
+        exec("pm", "grant", packageName, "android.permission.WRITE_SECURE_SETTINGS")
 }

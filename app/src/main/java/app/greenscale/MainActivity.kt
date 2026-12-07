@@ -7,6 +7,8 @@ import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.service.quicksettings.TileService
 import android.view.Gravity
 import android.view.View
@@ -27,11 +29,12 @@ class MainActivity : Activity() {
         const val REQ_SHIZUKU = 42
     }
 
+    private val main = Handler(Looper.getMainLooper())
+
     private lateinit var status: TextView
-    private lateinit var authButton: TextView
+    private lateinit var grantButton: TextView
     private lateinit var toggleButton: TextView
-    private lateinit var gainLabel: TextView
-    private lateinit var liftLabel: TextView
+    private lateinit var intensityLabel: TextView
     private lateinit var log: TextView
     private val presetViews = mutableMapOf<String, TextView>()
 
@@ -39,10 +42,12 @@ class MainActivity : Activity() {
     private val onBinderDead = Shizuku.OnBinderDeadListener { runOnUiThread { refresh() } }
     private val onPermission = Shizuku.OnRequestPermissionResultListener { _, result ->
         runOnUiThread {
-            say(
-                if (result == PackageManager.PERMISSION_GRANTED) "Permission Shizuku accordée."
-                else "Permission Shizuku refusée."
-            )
+            if (result == PackageManager.PERMISSION_GRANTED) {
+                say("Shizuku autorisé.")
+                grantSecureSettings()
+            } else {
+                say("Shizuku refusé.")
+            }
             refresh()
         }
     }
@@ -73,22 +78,45 @@ class MainActivity : Activity() {
 
     // ---------- Actions ----------
 
-    private fun requestShizuku() {
-        if (ShizukuBridge.state() == ShizukuBridge.State.NOT_RUNNING) {
-            say("Shizuku n'est pas lancé.")
-            return
+    /** Étape unique : obtenir WRITE_SECURE_SETTINGS via Shizuku. */
+    private fun grantSecureSettings() {
+        when (ShizukuBridge.state()) {
+            ShizukuBridge.State.NOT_RUNNING -> {
+                say("Shizuku n'est pas lancé. Démarre-le puis réessaie.")
+                return
+            }
+            ShizukuBridge.State.UNSUPPORTED -> {
+                say("Version de Shizuku trop ancienne.")
+                return
+            }
+            ShizukuBridge.State.NO_PERMISSION -> {
+                if (Shizuku.shouldShowRequestPermissionRationale()) {
+                    say("Shizuku refusé définitivement : autorise Greenscale dans l'app Shizuku.")
+                } else {
+                    Shizuku.requestPermission(REQ_SHIZUKU)
+                }
+                return
+            }
+            ShizukuBridge.State.READY -> Unit
         }
-        if (Shizuku.shouldShowRequestPermissionRationale()) {
-            say("Permission refusée définitivement : autorise Greenscale dans l'app Shizuku.")
-        } else {
-            Shizuku.requestPermission(REQ_SHIZUKU)
-        }
+        say("Attribution de la permission…")
+        Thread {
+            val result = runCatching { ShizukuBridge.grantSecureSettings(packageName) }
+            main.post {
+                result
+                    .onSuccess { (code, out) ->
+                        if (Filter.hasPermission(this)) say("Permission accordée. Shizuku n'est plus nécessaire.")
+                        else say("Échec (code $code) : $out")
+                    }
+                    .onFailure { say("Erreur : ${it.javaClass.simpleName} : ${it.message}") }
+                refresh()
+            }
+        }.start()
     }
 
     private fun toggle() {
-        if (ShizukuBridge.state() != ShizukuBridge.State.READY) {
-            say("Shizuku n'est pas prêt.")
-            refresh()
+        if (!Filter.hasPermission(this)) {
+            say("Accorde d'abord la permission.")
             return
         }
         val wasActive = Prefs.isActive(this)
@@ -96,28 +124,40 @@ class MainActivity : Activity() {
             .onSuccess { say(if (wasActive) "Filtre désactivé." else "Filtre activé.") }
             .onFailure { say("Erreur : ${it.javaClass.simpleName} : ${it.message}") }
         refresh()
+        // Le service d'accessibilité met un instant à démarrer la première fois.
+        if (!wasActive) main.postDelayed({ checkOverlay() }, 1500)
     }
 
-    /** Réglage modifié alors que le filtre est actif : on le réapplique tout de suite. */
+    private fun checkOverlay() {
+        if (Prefs.isActive(this) && OverlayService.instance == null) {
+            say(
+                "Niveaux de gris actifs, mais le voile vert n'apparaît pas : " +
+                    "active « Greenscale (voile vert) » dans Paramètres → Accessibilité."
+            )
+        }
+        refresh()
+    }
+
     private fun applyLive() {
-        if (!Prefs.isActive(this)) return
-        if (ShizukuBridge.state() != ShizukuBridge.State.READY) return
-        runCatching { Filter.enable(this) }
-            .onFailure { say("Erreur : ${it.javaClass.simpleName} : ${it.message}") }
+        OverlayService.instance?.refresh()
     }
 
     // ---------- Affichage ----------
 
     private fun refresh() {
-        val st = ShizukuBridge.state()
-        status.text = when (st) {
-            ShizukuBridge.State.READY -> "SHIZUKU ........ OK"
-            ShizukuBridge.State.NO_PERMISSION -> "SHIZUKU ........ AUTORISATION REQUISE"
-            ShizukuBridge.State.UNSUPPORTED -> "SHIZUKU ........ VERSION TROP ANCIENNE"
-            ShizukuBridge.State.NOT_RUNNING ->
-                "SHIZUKU ........ NON LANCÉ\nOuvre Shizuku et démarre-le\n(débogage sans fil)."
+        val granted = Filter.hasPermission(this)
+        status.text = if (granted) {
+            "PERMISSION ..... OK"
+        } else {
+            val sh = when (ShizukuBridge.state()) {
+                ShizukuBridge.State.READY -> "prêt"
+                ShizukuBridge.State.NO_PERMISSION -> "à autoriser"
+                ShizukuBridge.State.UNSUPPORTED -> "trop ancien"
+                ShizukuBridge.State.NOT_RUNNING -> "non lancé"
+            }
+            "PERMISSION ..... À ACCORDER\nShizuku : $sh\n(une seule fois, ensuite Shizuku\nn'est plus nécessaire)"
         }
-        authButton.visibility = if (st == ShizukuBridge.State.NO_PERMISSION) View.VISIBLE else View.GONE
+        grantButton.visibility = if (granted) View.GONE else View.VISIBLE
 
         val active = Prefs.isActive(this)
         toggleButton.text = if (active) "[ DÉSACTIVER LE FILTRE ]" else "[ ACTIVER LE FILTRE ]"
@@ -130,8 +170,7 @@ class MainActivity : Activity() {
             view.text = (if (selected) "(•) " else "( ) ") + p.label
             style(view, inverted = selected)
         }
-        gainLabel.text = "LUMINOSITÉ DU BLANC .. ${Prefs.gain(this)} %"
-        liftLabel.text = "ÉCLAT DES NOIRS ...... ${Prefs.lift(this)} %"
+        intensityLabel.text = "INTENSITÉ DU VOILE .. ${Prefs.intensity(this)} %"
 
         runCatching {
             TileService.requestListeningState(this, ComponentName(this, FilterTileService::class.java))
@@ -157,8 +196,8 @@ class MainActivity : Activity() {
         }
         col.addView(status, block(top = 22))
 
-        authButton = button("[ AUTORISER VIA SHIZUKU ]") { requestShizuku() }
-        col.addView(authButton, block(top = 10))
+        grantButton = button("[ ACCORDER LA PERMISSION ]") { grantSecureSettings() }
+        col.addView(grantButton, block(top = 10))
 
         col.addView(text("TEINTE", 13f, DIM), block(top = 26))
         for (p in Filter.PRESETS) {
@@ -171,16 +210,10 @@ class MainActivity : Activity() {
             col.addView(v, block(top = 8))
         }
 
-        gainLabel = text("", 14f)
-        col.addView(gainLabel, block(top = 26))
-        col.addView(slider(50, 100, Prefs.gain(this)) {
-            Prefs.setGain(this, it); applyLive(); refresh()
-        }, block(top = 6))
-
-        liftLabel = text("", 14f)
-        col.addView(liftLabel, block(top = 18))
-        col.addView(slider(0, 15, Prefs.lift(this)) {
-            Prefs.setLift(this, it); applyLive(); refresh()
+        intensityLabel = text("", 14f)
+        col.addView(intensityLabel, block(top = 26))
+        col.addView(slider(10, 80, Prefs.intensity(this)) {
+            Prefs.setIntensity(this, it); applyLive(); refresh()
         }, block(top = 6))
 
         toggleButton = button("") { toggle() }.apply { textSize = 18f }
@@ -193,8 +226,8 @@ class MainActivity : Activity() {
             text(
                 "Astuces\n" +
                     "• Ajoute la tuile « Greenscale » dans les Réglages rapides.\n" +
-                    "• Après un redémarrage, relance Shizuku puis touche la tuile.\n" +
-                    "• Coupe l'Éclairage nocturne : il remplace le filtre quand il s'active.",
+                    "• Le filtre reste actif après un redémarrage.\n" +
+                    "• Intensité basse = plus de contraste, haute = plus de vert.",
                 12f, DIM
             ),
             block(top = 28)
