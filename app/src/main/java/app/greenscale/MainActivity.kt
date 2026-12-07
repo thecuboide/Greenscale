@@ -45,6 +45,7 @@ class MainActivity : Activity() {
     private lateinit var rollButton: TextView
     private lateinit var speedLabel: TextView
     private lateinit var rollLabel: TextView
+    private lateinit var sizeLabel: TextView
     private lateinit var flickerLabel: TextView
 
     private val onBinder = Shizuku.OnBinderReceivedListener { runOnUiThread { refresh() } }
@@ -161,6 +162,7 @@ class MainActivity : Activity() {
         Prefs.setRoll(this, true)
         Prefs.setRollSpeed(this, 8)
         Prefs.setRollIntensity(this, 10)
+        Prefs.setRollSize(this, 3)
         Prefs.setFlicker(this, 0)
         runCatching { Filter.applySystem(this) }
         applyLive()
@@ -208,6 +210,7 @@ class MainActivity : Activity() {
         style(rollButton, inverted = roll)
         speedLabel.text = "VITESSE ............. ${Prefs.rollSpeed(this)} s / passage"
         rollLabel.text = "ÉCLAT DE LA BANDE ... ${Prefs.rollIntensity(this)} %"
+        sizeLabel.text = "ÉPAISSEUR ........... ${Prefs.rollSize(this)} %"
         flickerLabel.text = "SCINTILLEMENT ....... ${Prefs.flicker(this)} %"
         sliderSyncs.forEach { it() }
 
@@ -301,6 +304,13 @@ class MainActivity : Activity() {
             Prefs.setRollIntensity(this, it); applyLive(); refresh()
         }, block(top = 6))
 
+        sizeLabel = text("", 14f)
+        col.addView(sizeLabel, block(top = 18))
+        col.addView(text("fine  <->  large", 11f, DIM))
+        col.addView(slider(1, 10, 1, { Prefs.rollSize(this) }) {
+            Prefs.setRollSize(this, it); applyLive(); refresh()
+        }, block(top = 6))
+
         flickerLabel = text("", 14f)
         col.addView(flickerLabel, block(top = 18))
         col.addView(slider(0, 10, 1, { Prefs.flicker(this) }) {
@@ -325,7 +335,9 @@ class MainActivity : Activity() {
                     "• L'intensité de la correction se règle dans Paramètres →\n" +
                     "  Accessibilité → Correction des couleurs.\n" +
                     "• L'animation consomme de la batterie : elle s'arrête écran\n" +
-                    "  éteint, et tu peux la couper avec la case ci-dessus.",
+                    "  éteint, et tu peux la couper avec la case ci-dessus.\n" +
+                    "• Protection OLED : les lignes de balayage se décalent d'un\n" +
+                    "  pixel toutes les 15 s, pour une usure uniforme de l'écran.",
                 12f, DIM
             ),
             block(top = 28)

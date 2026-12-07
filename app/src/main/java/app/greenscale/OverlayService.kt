@@ -12,6 +12,8 @@ import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.Choreographer
 import android.view.Gravity
@@ -28,6 +30,8 @@ import kotlin.math.roundToInt
  * - bande de balayage : une fine fenêtre qui descend l'écran en boucle (seule sa position change) ;
  * - scintillement : un voile noir dont l'opacité varie très légèrement.
  * L'animation tourne à ~30 images/s et s'arrête quand l'écran est éteint.
+ * Protection OLED : les lignes de balayage se décalent d'un pixel toutes les 15 s, pour que
+ * chaque rangée de pixels soit assombrie le même temps que les autres (usure uniforme).
  */
 class OverlayService : AccessibilityService() {
 
@@ -36,6 +40,7 @@ class OverlayService : AccessibilityService() {
             private set
 
         private const val FRAME_NS = 33_000_000L // ~30 images par seconde
+        private const val SHIFT_MS = 15_000L // décalage anti-marquage des lignes
     }
 
     private val wm by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
@@ -53,6 +58,16 @@ class OverlayService : AccessibilityService() {
     private var rollPeriodNs = 8_000_000_000L
     private var flickerMax = 0f
     private val random = Random()
+    private val handler = Handler(Looper.getMainLooper())
+    private var shifting = false
+
+    private val shiftTask = object : Runnable {
+        override fun run() {
+            if (!shifting) return
+            overlay?.shift()
+            handler.postDelayed(this, SHIFT_MS)
+        }
+    }
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -135,7 +150,7 @@ class OverlayService : AccessibilityService() {
         val wantFlicker = active && Prefs.flicker(this) > 0
 
         if (wantBand) {
-            val h = max(1, (side * 0.10f).roundToInt())
+            val h = max(2, (side * Prefs.rollSize(this) / 100f).roundToInt())
             val a = (Prefs.rollIntensity(this) / 100f * 255).roundToInt()
             val glow = Color.argb(a, 255, 255, 255)
             val drawable = GradientDrawable(
@@ -186,6 +201,15 @@ class OverlayService : AccessibilityService() {
         } else if (!shouldRun) {
             animating = false
         }
+
+        val shouldShift = active && screenOn && Prefs.scanlines(this) > 0
+        if (shouldShift && !shifting) {
+            shifting = true
+            handler.postDelayed(shiftTask, SHIFT_MS)
+        } else if (!shouldShift && shifting) {
+            shifting = false
+            handler.removeCallbacks(shiftTask)
+        }
     }
 
     private fun step(now: Long) {
@@ -215,6 +239,8 @@ class OverlayService : AccessibilityService() {
 
     private fun removeAll() {
         animating = false
+        shifting = false
+        handler.removeCallbacks(shiftTask)
         removeBand()
         removeFlicker()
         overlay?.let { runCatching { wm.removeView(it) } }
@@ -268,6 +294,14 @@ class CrtView(context: Context) : View(context) {
     private var lineColor = Color.TRANSPARENT
     private val paint = Paint()
     private val lineHeight = max(1, context.resources.displayMetrics.density.roundToInt())
+    private val step = lineHeight * 3
+    private var offset = 0
+
+    /** Décale le motif d'un pixel ; après « step » décalages, chaque rangée a été sombre autant que les autres. */
+    fun shift() {
+        offset = (offset + 1) % step
+        invalidate()
+    }
 
     fun configure(white: Float, black: Float, scanlines: Float) {
         val w = white.coerceIn(0.1f, 1f)
@@ -285,9 +319,8 @@ class CrtView(context: Context) : View(context) {
         canvas.drawColor(fill)
         if (Color.alpha(lineColor) > 0) {
             paint.color = lineColor
-            val step = lineHeight * 3
             val w = width.toFloat()
-            var y = 0
+            var y = offset - step
             while (y < height) {
                 canvas.drawRect(0f, y.toFloat(), w, (y + lineHeight).toFloat(), paint)
                 y += step

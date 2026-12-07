@@ -157,6 +157,10 @@ object Prefs {
     fun rollIntensity(c: Context) = sp(c).getInt("roll_intensity", 10)
     fun setRollIntensity(c: Context, v: Int) = sp(c).edit().putInt("roll_intensity", v).apply()
 
+    /** Épaisseur de la bande, en % de la hauteur d'écran. */
+    fun rollSize(c: Context) = sp(c).getInt("roll_size", 3)
+    fun setRollSize(c: Context, v: Int) = sp(c).edit().putInt("roll_size", v).apply()
+
     /** Amplitude du scintillement, en %. */
     fun flicker(c: Context) = sp(c).getInt("flicker", 0)
     fun setFlicker(c: Context, v: Int) = sp(c).edit().putInt("flicker", v).apply()
