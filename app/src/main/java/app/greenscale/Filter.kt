@@ -16,7 +16,16 @@ object Filter {
 
     private const val DALTONIZER_ENABLED = "accessibility_display_daltonizer_enabled"
     private const val DALTONIZER_MODE = "accessibility_display_daltonizer"
-    private const val MODE_MONOCHROMACY = 0
+
+    /** Modes de « Correction des couleurs » d'Android (valeurs de AccessibilityManager). */
+    data class Mode(val value: Int, val label: String)
+
+    val MODES = listOf(
+        Mode(0, "Monochrome"),
+        Mode(13, "Tritanomalie (bleu-jaune)"),
+        Mode(12, "Deutéranomalie (vert-rouge)"),
+        Mode(11, "Protanomalie (rouge-vert)"),
+    )
 
     private const val NIGHT_ACTIVATED = "night_display_activated"
     private const val NIGHT_TEMPERATURE = "night_display_color_temperature"
@@ -44,15 +53,19 @@ object Filter {
         OverlayService.instance?.refresh()
     }
 
-    /** (Ré)applique gris + Éclairage nocturne. Appelé aussi au démarrage du service. */
+    /** (Ré)applique correction des couleurs + Éclairage nocturne. Appelé aussi au démarrage du service. */
     fun applySystem(c: Context) {
         if (!Prefs.isActive(c) || !hasPermission(c)) return
         val r = c.contentResolver
-        Settings.Secure.putInt(r, DALTONIZER_MODE, MODE_MONOCHROMACY)
+        Settings.Secure.putInt(r, DALTONIZER_MODE, Prefs.mode(c))
         Settings.Secure.putInt(r, DALTONIZER_ENABLED, 1)
-        Settings.Secure.putInt(r, NIGHT_AUTO_MODE, 0) // pas de programmation : reste allumé
-        Settings.Secure.putInt(r, NIGHT_TEMPERATURE, Prefs.temperature(c))
-        Settings.Secure.putInt(r, NIGHT_ACTIVATED, 1)
+        if (Prefs.amber(c)) {
+            Settings.Secure.putInt(r, NIGHT_AUTO_MODE, 0) // pas de programmation : reste allumé
+            Settings.Secure.putInt(r, NIGHT_TEMPERATURE, Prefs.temperature(c))
+            Settings.Secure.putInt(r, NIGHT_ACTIVATED, 1)
+        } else {
+            Settings.Secure.putInt(r, NIGHT_ACTIVATED, 0)
+        }
     }
 
     fun applyTemperature(c: Context) {
@@ -107,6 +120,14 @@ object Filter {
 
 object Prefs {
     fun sp(c: Context) = c.getSharedPreferences("greenscale", Context.MODE_PRIVATE)
+
+    /** Mode de correction des couleurs (0 = monochrome, 11/12/13 = protan/deutan/tritan). */
+    fun mode(c: Context) = sp(c).getInt("mode", 0)
+    fun setMode(c: Context, v: Int) = sp(c).edit().putInt("mode", v).apply()
+
+    /** Teinte ambre via l'Éclairage nocturne. */
+    fun amber(c: Context) = sp(c).getBoolean("amber", true)
+    fun setAmber(c: Context, v: Boolean) = sp(c).edit().putBoolean("amber", v).apply()
 
     /** Température de l'Éclairage nocturne (K) : bas = orange profond, haut = jaune pâle. */
     fun temperature(c: Context) = sp(c).getInt("temperature", 2400)

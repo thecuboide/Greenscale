@@ -40,6 +40,8 @@ class MainActivity : Activity() {
     private lateinit var scanLabel: TextView
     private lateinit var log: TextView
     private val sliderSyncs = mutableListOf<() -> Unit>()
+    private val modeViews = mutableMapOf<Int, TextView>()
+    private lateinit var amberButton: TextView
 
     private val onBinder = Shizuku.OnBinderReceivedListener { runOnUiThread { refresh() } }
     private val onBinderDead = Shizuku.OnBinderDeadListener { runOnUiThread { refresh() } }
@@ -146,11 +148,13 @@ class MainActivity : Activity() {
     }
 
     private fun resetSettings() {
+        Prefs.setMode(this, 0)
+        Prefs.setAmber(this, true)
         Prefs.setTemperature(this, 2400)
         Prefs.setWhite(this, 100)
         Prefs.setBlack(this, 4)
         Prefs.setScanlines(this, 15)
-        runCatching { Filter.applyTemperature(this) }
+        runCatching { Filter.applySystem(this) }
         applyLive()
         refresh()
         say("Réglages par défaut.")
@@ -177,6 +181,16 @@ class MainActivity : Activity() {
         toggleButton.text = if (active) "[ DÉSACTIVER LE FILTRE ]" else "[ ACTIVER LE FILTRE ]"
         style(toggleButton, inverted = active)
 
+        val mode = Prefs.mode(this)
+        for ((value, view) in modeViews) {
+            val m = Filter.MODES.first { it.value == value }
+            view.text = (if (value == mode) "(•) " else "( ) ") + m.label
+            style(view, inverted = value == mode)
+        }
+        val amber = Prefs.amber(this)
+        amberButton.text = (if (amber) "[x] " else "[ ] ") + "Teinte ambre (Éclairage nocturne)"
+        style(amberButton, inverted = amber)
+
         tempLabel.text = "TEINTE .............. ${Prefs.temperature(this)} K"
         whiteLabel.text = "LUMINOSITÉ .......... ${Prefs.white(this)} %"
         blackLabel.text = "LUEUR DES NOIRS ..... ${Prefs.black(this)} %"
@@ -199,7 +213,7 @@ class MainActivity : Activity() {
         }
 
         col.addView(text("GREENSCALE", 30f).apply { letterSpacing = 0.15f })
-        col.addView(text("terminal ambre · filtre d'écran", 13f, DIM))
+        col.addView(text("terminal rétro · filtre d'écran", 13f, DIM))
 
         status = text("", 15f).apply {
             setPadding(dp(14), dp(14), dp(14), dp(14))
@@ -209,6 +223,24 @@ class MainActivity : Activity() {
 
         grantButton = button("[ ACCORDER LA PERMISSION ]") { grantSecureSettings() }
         col.addView(grantButton, block(top = 10))
+
+        col.addView(text("CORRECTION DES COULEURS", 13f, DIM), block(top = 26))
+        for (m in Filter.MODES) {
+            val v = button(m.label) {
+                Prefs.setMode(this, m.value)
+                runCatching { Filter.applySystem(this) }
+                refresh()
+            }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+            modeViews[m.value] = v
+            col.addView(v, block(top = 8))
+        }
+
+        amberButton = button("") {
+            Prefs.setAmber(this, !Prefs.amber(this))
+            runCatching { Filter.applySystem(this) }
+            refresh()
+        }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+        col.addView(amberButton, block(top = 14))
 
         tempLabel = text("", 14f)
         col.addView(tempLabel, block(top = 26))
@@ -250,7 +282,9 @@ class MainActivity : Activity() {
                     "• Ajoute la tuile « Greenscale » dans les Réglages rapides.\n" +
                     "• Le filtre reste actif après un redémarrage.\n" +
                     "• L'Éclairage nocturne est utilisé pour l'ambre : tes réglages\n" +
-                    "  habituels sont restaurés quand tu désactives le filtre.",
+                    "  habituels sont restaurés quand tu désactives le filtre.\n" +
+                    "• L'intensité de la correction se règle dans Paramètres →\n" +
+                    "  Accessibilité → Correction des couleurs.",
                 12f, DIM
             ),
             block(top = 28)
