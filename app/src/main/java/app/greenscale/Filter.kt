@@ -5,12 +5,13 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.Settings
+import org.json.JSONObject
 
 /**
- * Mode ambre sans root, entièrement par réglages système :
- * 1. niveaux de gris (correction des couleurs, monochromie) ;
- * 2. Éclairage nocturne, appliqué par Android APRÈS le gris : il teinte l'image en ambre ;
- * 3. calque d'accessibilité (avant le gris) : luminosité, lueur des noirs, lignes de balayage.
+ * Couleur, sans root, par réglages système :
+ * 1. correction des couleurs d'Android (monochrome ou tritan/deutan/protan) ;
+ * 2. Éclairage nocturne, appliqué APRÈS la correction : il teinte l'image en ambre.
+ * Les effets (lignes, bande…) sont dessinés à part par OverlayService.
  */
 object Filter {
 
@@ -34,6 +35,11 @@ object Filter {
     const val TEMP_MIN = 1800
     const val TEMP_MAX = 4200
 
+    /** Vrai quand l'app au premier plan est une exception : couleurs normales, effets conservés. */
+    @Volatile
+    var colorSuspended = false
+        private set
+
     fun hasPermission(c: Context) =
         c.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
 
@@ -46,17 +52,21 @@ object Filter {
     }
 
     fun disable(c: Context) {
-        val r = c.contentResolver
-        Settings.Secure.putInt(r, DALTONIZER_ENABLED, 0)
+        Settings.Secure.putInt(c.contentResolver, DALTONIZER_ENABLED, 0)
         restoreNightLight(c)
         Prefs.setActive(c, false)
         OverlayService.instance?.refresh()
     }
 
-    /** (Ré)applique correction des couleurs + Éclairage nocturne. Appelé aussi au démarrage du service. */
+    /** (Ré)applique la couleur selon les réglages. Appelé aussi au démarrage du service. */
     fun applySystem(c: Context) {
         if (!Prefs.isActive(c) || !hasPermission(c)) return
         val r = c.contentResolver
+        if (colorSuspended) {
+            Settings.Secure.putInt(r, DALTONIZER_ENABLED, 0)
+            Settings.Secure.putInt(r, NIGHT_ACTIVATED, 0)
+            return
+        }
         Settings.Secure.putInt(r, DALTONIZER_MODE, Prefs.mode(c))
         Settings.Secure.putInt(r, DALTONIZER_ENABLED, 1)
         if (Prefs.amber(c)) {
@@ -68,9 +78,11 @@ object Filter {
         }
     }
 
-    fun applyTemperature(c: Context) {
-        if (!Prefs.isActive(c) || !hasPermission(c)) return
-        Settings.Secure.putInt(c.contentResolver, NIGHT_TEMPERATURE, Prefs.temperature(c))
+    /** Exceptions par app : coupe ou rétablit la couleur sans toucher aux effets. */
+    fun setColorSuspended(c: Context, suspended: Boolean) {
+        if (colorSuspended == suspended) return
+        colorSuspended = suspended
+        runCatching { applySystem(c) }
     }
 
     // --- Sauvegarde / restauration des réglages Éclairage nocturne de l'utilisateur ---
@@ -118,53 +130,91 @@ object Filter {
     }
 }
 
+/** Réglages. Tout ce qui est dans INTS / BOOLS fait partie d'un profil. */
 object Prefs {
     fun sp(c: Context) = c.getSharedPreferences("greenscale", Context.MODE_PRIVATE)
 
-    /** Mode de correction des couleurs (0 = monochrome, 11/12/13 = protan/deutan/tritan). */
-    fun mode(c: Context) = sp(c).getInt("mode", 0)
-    fun setMode(c: Context, v: Int) = sp(c).edit().putInt("mode", v).apply()
+    private val INTS = linkedMapOf(
+        "mode" to 0,            // correction des couleurs
+        "temperature" to 2400,  // Éclairage nocturne (K)
+        "white" to 100,         // luminosité du blanc (%)
+        "black" to 4,           // lueur des noirs (%)
+        "scanlines" to 15,      // lignes de balayage (%)
+        "mask" to 0,            // masque de phosphore (%)
+        "vignette" to 0,        // vignettage (%)
+        "grain" to 0,           // grain (%)
+        "roll_speed" to 8,      // durée d'un passage de la bande (s)
+        "roll_intensity" to 10, // éclat de la bande (%)
+        "roll_size" to 3,       // épaisseur de la bande (% de l'écran)
+        "flicker" to 0,         // scintillement (%)
+    )
+    private val BOOLS = linkedMapOf(
+        "amber" to true,  // teinte ambre
+        "roll" to true,   // bande de balayage animée
+        "crt_on" to false // animation d'allumage
+    )
 
-    /** Teinte ambre via l'Éclairage nocturne. */
-    fun amber(c: Context) = sp(c).getBoolean("amber", true)
-    fun setAmber(c: Context, v: Boolean) = sp(c).edit().putBoolean("amber", v).apply()
+    private fun i(c: Context, k: String) = sp(c).getInt(k, INTS.getValue(k))
+    private fun b(c: Context, k: String) = sp(c).getBoolean(k, BOOLS.getValue(k))
+    private fun setI(c: Context, k: String, v: Int) = sp(c).edit().putInt(k, v).apply()
+    private fun setB(c: Context, k: String, v: Boolean) = sp(c).edit().putBoolean(k, v).apply()
 
-    /** Température de l'Éclairage nocturne (K) : bas = orange profond, haut = jaune pâle. */
-    fun temperature(c: Context) = sp(c).getInt("temperature", 2400)
-    fun setTemperature(c: Context, v: Int) = sp(c).edit().putInt("temperature", v).apply()
+    fun mode(c: Context) = i(c, "mode")
+    fun setMode(c: Context, v: Int) = setI(c, "mode", v)
+    fun temperature(c: Context) = i(c, "temperature")
+    fun setTemperature(c: Context, v: Int) = setI(c, "temperature", v)
+    fun white(c: Context) = i(c, "white")
+    fun setWhite(c: Context, v: Int) = setI(c, "white", v)
+    fun black(c: Context) = i(c, "black")
+    fun setBlack(c: Context, v: Int) = setI(c, "black", v)
+    fun scanlines(c: Context) = i(c, "scanlines")
+    fun setScanlines(c: Context, v: Int) = setI(c, "scanlines", v)
+    fun mask(c: Context) = i(c, "mask")
+    fun setMask(c: Context, v: Int) = setI(c, "mask", v)
+    fun vignette(c: Context) = i(c, "vignette")
+    fun setVignette(c: Context, v: Int) = setI(c, "vignette", v)
+    fun grain(c: Context) = i(c, "grain")
+    fun setGrain(c: Context, v: Int) = setI(c, "grain", v)
+    fun rollSpeed(c: Context) = i(c, "roll_speed")
+    fun setRollSpeed(c: Context, v: Int) = setI(c, "roll_speed", v)
+    fun rollIntensity(c: Context) = i(c, "roll_intensity")
+    fun setRollIntensity(c: Context, v: Int) = setI(c, "roll_intensity", v)
+    fun rollSize(c: Context) = i(c, "roll_size")
+    fun setRollSize(c: Context, v: Int) = setI(c, "roll_size", v)
+    fun flicker(c: Context) = i(c, "flicker")
+    fun setFlicker(c: Context, v: Int) = setI(c, "flicker", v)
 
-    /** Luminosité du blanc, en %. */
-    fun white(c: Context) = sp(c).getInt("white", 100)
-    fun setWhite(c: Context, v: Int) = sp(c).edit().putInt("white", v).apply()
-
-    /** Lueur des noirs (le « noir » d'un vieux tube n'est jamais totalement noir), en %. */
-    fun black(c: Context) = sp(c).getInt("black", 4)
-    fun setBlack(c: Context, v: Int) = sp(c).edit().putInt("black", v).apply()
-
-    /** Opacité des lignes de balayage, en %. */
-    fun scanlines(c: Context) = sp(c).getInt("scanlines", 15)
-    fun setScanlines(c: Context, v: Int) = sp(c).edit().putInt("scanlines", v).apply()
-
-    /** Bande de balayage animée. */
-    fun roll(c: Context) = sp(c).getBoolean("roll", true)
-    fun setRoll(c: Context, v: Boolean) = sp(c).edit().putBoolean("roll", v).apply()
-
-    /** Durée d'un passage de la bande, en secondes (petit = rapide). */
-    fun rollSpeed(c: Context) = sp(c).getInt("roll_speed", 8)
-    fun setRollSpeed(c: Context, v: Int) = sp(c).edit().putInt("roll_speed", v).apply()
-
-    /** Éclat de la bande, en %. */
-    fun rollIntensity(c: Context) = sp(c).getInt("roll_intensity", 10)
-    fun setRollIntensity(c: Context, v: Int) = sp(c).edit().putInt("roll_intensity", v).apply()
-
-    /** Épaisseur de la bande, en % de la hauteur d'écran. */
-    fun rollSize(c: Context) = sp(c).getInt("roll_size", 3)
-    fun setRollSize(c: Context, v: Int) = sp(c).edit().putInt("roll_size", v).apply()
-
-    /** Amplitude du scintillement, en %. */
-    fun flicker(c: Context) = sp(c).getInt("flicker", 0)
-    fun setFlicker(c: Context, v: Int) = sp(c).edit().putInt("flicker", v).apply()
+    fun amber(c: Context) = b(c, "amber")
+    fun setAmber(c: Context, v: Boolean) = setB(c, "amber", v)
+    fun roll(c: Context) = b(c, "roll")
+    fun setRoll(c: Context, v: Boolean) = setB(c, "roll", v)
+    fun crtOn(c: Context) = b(c, "crt_on")
+    fun setCrtOn(c: Context, v: Boolean) = setB(c, "crt_on", v)
 
     fun isActive(c: Context) = sp(c).getBoolean("active", false)
     fun setActive(c: Context, v: Boolean) = sp(c).edit().putBoolean("active", v).apply()
+
+    /** Paquets des apps où la couleur est coupée. */
+    fun exceptions(c: Context): Set<String> =
+        sp(c).getStringSet("exceptions", emptySet())?.toSet() ?: emptySet()
+
+    fun setExceptions(c: Context, s: Set<String>) =
+        sp(c).edit().putStringSet("exceptions", HashSet(s)).apply()
+
+    fun snapshot(c: Context): JSONObject {
+        val o = JSONObject()
+        INTS.keys.forEach { o.put(it, i(c, it)) }
+        BOOLS.keys.forEach { o.put(it, b(c, it)) }
+        return o
+    }
+
+    /** Applique un profil ; les clés absentes reprennent leur valeur par défaut. */
+    fun restore(c: Context, o: JSONObject) {
+        val e = sp(c).edit()
+        INTS.forEach { (k, d) -> e.putInt(k, o.optInt(k, d)) }
+        BOOLS.forEach { (k, d) -> e.putBoolean(k, o.optBoolean(k, d)) }
+        e.apply()
+    }
+
+    fun resetDefaults(c: Context) = restore(c, JSONObject())
 }

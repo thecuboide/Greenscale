@@ -2,10 +2,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Accordée une seule fois via Shizuku (pm grant) : niveaux de gris + Éclairage nocturne. -->
+    <!-- Accordée une seule fois via Shizuku (pm grant) : correction des couleurs + Éclairage nocturne. -->
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
+
+    <!-- Exceptions par app : lister les apps et reconnaître celle au premier plan. -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
 
     <application
         android:icon="@drawable/ic_launcher"
@@ -18,6 +23,10 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Appui long sur une tuile : ouvre l'app. -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
             </intent-filter>
         </activity>
 
@@ -39,6 +48,17 @@
             android:exported="true"
             android:icon="@drawable/ic_tile"
             android:label="Greenscale"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".ProfileTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile"
+            android:label="Profil Greenscale"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

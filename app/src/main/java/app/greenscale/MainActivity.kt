@@ -1,7 +1,9 @@
 package app.greenscale
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Typeface
@@ -14,6 +16,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -34,19 +38,12 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var grantButton: TextView
     private lateinit var toggleButton: TextView
-    private lateinit var tempLabel: TextView
-    private lateinit var whiteLabel: TextView
-    private lateinit var blackLabel: TextView
-    private lateinit var scanLabel: TextView
     private lateinit var log: TextView
-    private val sliderSyncs = mutableListOf<() -> Unit>()
-    private val modeViews = mutableMapOf<Int, TextView>()
-    private lateinit var amberButton: TextView
-    private lateinit var rollButton: TextView
-    private lateinit var speedLabel: TextView
-    private lateinit var rollLabel: TextView
-    private lateinit var sizeLabel: TextView
-    private lateinit var flickerLabel: TextView
+    private lateinit var profilesBox: LinearLayout
+    private lateinit var exceptionsButton: TextView
+
+    /** Mises à jour des libellés, curseurs et cases, rejouées à chaque refresh(). */
+    private val syncs = mutableListOf<() -> Unit>()
 
     private val onBinder = Shizuku.OnBinderReceivedListener { runOnUiThread { refresh() } }
     private val onBinderDead = Shizuku.OnBinderDeadListener { runOnUiThread { refresh() } }
@@ -86,7 +83,7 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    // ---------- Actions ----------
+    // ---------- Permission et activation ----------
 
     /** Étape unique : obtenir WRITE_SECURE_SETTINGS via Shizuku. */
     private fun grantSecureSettings() {
@@ -141,33 +138,127 @@ class MainActivity : Activity() {
     private fun checkOverlay() {
         if (Prefs.isActive(this) && OverlayService.instance == null) {
             say(
-                "Gris et ambre actifs, mais les effets (luminosité, lignes) sont absents : " +
-                    "active « Greenscale (effets écran) » dans Paramètres → Accessibilité."
+                "Couleur active, mais les effets sont absents : active " +
+                    "« Greenscale (effets écran) » dans Paramètres → Accessibilité."
             )
         }
         refresh()
     }
 
-    private fun applyLive() {
+    /** Un réglage a changé : on l'applique tout de suite. */
+    private fun live(system: Boolean) {
+        if (system) runCatching { Filter.applySystem(this) }
         OverlayService.instance?.refresh()
+        refresh()
     }
 
     private fun resetSettings() {
-        Prefs.setMode(this, 0)
-        Prefs.setAmber(this, true)
-        Prefs.setTemperature(this, 2400)
-        Prefs.setWhite(this, 100)
-        Prefs.setBlack(this, 4)
-        Prefs.setScanlines(this, 15)
-        Prefs.setRoll(this, true)
-        Prefs.setRollSpeed(this, 8)
-        Prefs.setRollIntensity(this, 10)
-        Prefs.setRollSize(this, 3)
-        Prefs.setFlicker(this, 0)
-        runCatching { Filter.applySystem(this) }
-        applyLive()
-        refresh()
+        Prefs.resetDefaults(this)
+        Profiles.setCurrent(this, null)
+        live(system = true)
         say("Réglages par défaut.")
+    }
+
+    // ---------- Profils ----------
+
+    private fun dialog() = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+
+    private fun askProfileName() {
+        val input = EditText(this).apply {
+            hint = "Nom du profil"
+            setSingleLine()
+            Profiles.current(this@MainActivity)?.let { setText(it) }
+        }
+        val box = FrameLayout(this).apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(input)
+        }
+        dialog()
+            .setTitle("Enregistrer les réglages")
+            .setView(box)
+            .setPositiveButton("Enregistrer") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) {
+                    Profiles.save(this, name)
+                    say("Profil « $name » enregistré.")
+                    refresh()
+                }
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
+
+    private fun confirmDelete(name: String) {
+        dialog()
+            .setTitle("Supprimer « $name » ?")
+            .setPositiveButton("Supprimer") { _, _ ->
+                Profiles.delete(this, name)
+                say("Profil « $name » supprimé.")
+                refresh()
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
+
+    private fun rebuildProfiles() {
+        profilesBox.removeAllViews()
+        val current = Profiles.current(this)
+        for (name in Profiles.all(this).keys) {
+            val selected = name == current
+            val b = button((if (selected) "(•) " else "( ) ") + name) {
+                Profiles.load(this, name)
+                say("Profil « $name » appliqué.")
+                refresh()
+            }
+            b.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            style(b, selected)
+            b.setOnLongClickListener {
+                confirmDelete(name)
+                true
+            }
+            profilesBox.addView(b, block(top = 8))
+        }
+    }
+
+    // ---------- Exceptions ----------
+
+    private fun pickExceptions() {
+        say("Chargement des apps…")
+        Thread {
+            val pm = packageManager
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            @Suppress("DEPRECATION")
+            val apps = pm.queryIntentActivities(intent, 0)
+                .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+                .filter { it.first != packageName }
+                .distinctBy { it.first }
+                .sortedBy { it.second.lowercase() }
+            main.post { showExceptionDialog(apps) }
+        }.start()
+    }
+
+    private fun showExceptionDialog(apps: List<Pair<String, String>>) {
+        val selected = Prefs.exceptions(this).toMutableSet()
+        val labels = apps.map { it.second }.toTypedArray()
+        val checked = apps.map { it.first in selected }.toBooleanArray()
+        dialog()
+            .setTitle("Couleurs normales dans…")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                val pkg = apps[which].first
+                if (isChecked) {
+                    selected.add(pkg)
+                } else {
+                    selected.remove(pkg)
+                }
+            }
+            .setPositiveButton("OK") { _, _ ->
+                Prefs.setExceptions(this, selected)
+                OverlayService.instance?.recheckException()
+                say("${selected.size} app(s) en exception.")
+                refresh()
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
     }
 
     // ---------- Affichage ----------
@@ -191,31 +282,12 @@ class MainActivity : Activity() {
         toggleButton.text = if (active) "[ DÉSACTIVER LE FILTRE ]" else "[ ACTIVER LE FILTRE ]"
         style(toggleButton, inverted = active)
 
-        val mode = Prefs.mode(this)
-        for ((value, view) in modeViews) {
-            val m = Filter.MODES.first { it.value == value }
-            view.text = (if (value == mode) "(•) " else "( ) ") + m.label
-            style(view, inverted = value == mode)
-        }
-        val amber = Prefs.amber(this)
-        amberButton.text = (if (amber) "[x] " else "[ ] ") + "Teinte ambre (Éclairage nocturne)"
-        style(amberButton, inverted = amber)
+        syncs.forEach { it() }
+        rebuildProfiles()
+        exceptionsButton.text = "[ CHOISIR LES APPS (${Prefs.exceptions(this).size}) ]"
 
-        tempLabel.text = "TEINTE .............. ${Prefs.temperature(this)} K"
-        whiteLabel.text = "LUMINOSITÉ .......... ${Prefs.white(this)} %"
-        blackLabel.text = "LUEUR DES NOIRS ..... ${Prefs.black(this)} %"
-        scanLabel.text = "LIGNES DE BALAYAGE .. ${Prefs.scanlines(this)} %"
-        val roll = Prefs.roll(this)
-        rollButton.text = (if (roll) "[x] " else "[ ] ") + "Bande de balayage animée"
-        style(rollButton, inverted = roll)
-        speedLabel.text = "VITESSE ............. ${Prefs.rollSpeed(this)} s / passage"
-        rollLabel.text = "ÉCLAT DE LA BANDE ... ${Prefs.rollIntensity(this)} %"
-        sizeLabel.text = "ÉPAISSEUR ........... ${Prefs.rollSize(this)} %"
-        flickerLabel.text = "SCINTILLEMENT ....... ${Prefs.flicker(this)} %"
-        sliderSyncs.forEach { it() }
-
-        runCatching {
-            TileService.requestListeningState(this, ComponentName(this, FilterTileService::class.java))
+        for (tile in listOf(FilterTileService::class.java, ProfileTileService::class.java)) {
+            runCatching { TileService.requestListeningState(this, ComponentName(this, tile)) }
         }
     }
 
@@ -241,103 +313,84 @@ class MainActivity : Activity() {
         grantButton = button("[ ACCORDER LA PERMISSION ]") { grantSecureSettings() }
         col.addView(grantButton, block(top = 10))
 
-        col.addView(text("CORRECTION DES COULEURS", 13f, DIM), block(top = 26))
-        for (m in Filter.MODES) {
-            val v = button(m.label) {
-                Prefs.setMode(this, m.value)
-                runCatching { Filter.applySystem(this) }
-                refresh()
-            }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
-            modeViews[m.value] = v
-            col.addView(v, block(top = 8))
-        }
-
-        amberButton = button("") {
-            Prefs.setAmber(this, !Prefs.amber(this))
-            runCatching { Filter.applySystem(this) }
-            refresh()
-        }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
-        col.addView(amberButton, block(top = 14))
-
-        tempLabel = text("", 14f)
-        col.addView(tempLabel, block(top = 26))
-        col.addView(text("orange profond  <->  jaune pâle", 11f, DIM))
-        col.addView(slider(Filter.TEMP_MIN, Filter.TEMP_MAX, 50, { Prefs.temperature(this) }) {
-            Prefs.setTemperature(this, it); runCatching { Filter.applyTemperature(this) }; refresh()
-        }, block(top = 6))
-
-        whiteLabel = text("", 14f)
-        col.addView(whiteLabel, block(top = 18))
-        col.addView(slider(30, 100, 1, { Prefs.white(this) }) {
-            Prefs.setWhite(this, it); applyLive(); refresh()
-        }, block(top = 6))
-
-        blackLabel = text("", 14f)
-        col.addView(blackLabel, block(top = 18))
-        col.addView(text("contraste fort  <->  noirs qui brillent", 11f, DIM))
-        col.addView(slider(0, 25, 1, { Prefs.black(this) }) {
-            Prefs.setBlack(this, it); applyLive(); refresh()
-        }, block(top = 6))
-
-        scanLabel = text("", 14f)
-        col.addView(scanLabel, block(top = 18))
-        col.addView(slider(0, 60, 1, { Prefs.scanlines(this) }) {
-            Prefs.setScanlines(this, it); applyLive(); refresh()
-        }, block(top = 6))
-
-        col.addView(text("ANIMATION", 13f, DIM), block(top = 26))
-        rollButton = button("") {
-            Prefs.setRoll(this, !Prefs.roll(this)); applyLive(); refresh()
-        }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
-        col.addView(rollButton, block(top = 8))
-
-        speedLabel = text("", 14f)
-        col.addView(speedLabel, block(top = 18))
-        col.addView(text("rapide  <->  lent", 11f, DIM))
-        col.addView(slider(2, 20, 1, { Prefs.rollSpeed(this) }) {
-            Prefs.setRollSpeed(this, it); applyLive(); refresh()
-        }, block(top = 6))
-
-        rollLabel = text("", 14f)
-        col.addView(rollLabel, block(top = 18))
-        col.addView(slider(0, 30, 1, { Prefs.rollIntensity(this) }) {
-            Prefs.setRollIntensity(this, it); applyLive(); refresh()
-        }, block(top = 6))
-
-        sizeLabel = text("", 14f)
-        col.addView(sizeLabel, block(top = 18))
-        col.addView(text("fine  <->  large", 11f, DIM))
-        col.addView(slider(1, 10, 1, { Prefs.rollSize(this) }) {
-            Prefs.setRollSize(this, it); applyLive(); refresh()
-        }, block(top = 6))
-
-        flickerLabel = text("", 14f)
-        col.addView(flickerLabel, block(top = 18))
-        col.addView(slider(0, 10, 1, { Prefs.flicker(this) }) {
-            Prefs.setFlicker(this, it); applyLive(); refresh()
-        }, block(top = 6))
-
-        col.addView(button("[ RÉGLAGES PAR DÉFAUT ]") { resetSettings() }, block(top = 18))
-
         toggleButton = button("") { toggle() }.apply { textSize = 18f }
-        col.addView(toggleButton, block(top = 28))
+        col.addView(toggleButton, block(top = 14))
 
         log = text("> prêt.", 13f)
-        col.addView(log, block(top = 16))
+        col.addView(log, block(top = 10))
+
+        // --- Profils ---
+        section(col, "PROFILS")
+        col.addView(text("appui long sur un profil pour le supprimer", 11f, DIM))
+        profilesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(profilesBox, block(top = 0))
+        col.addView(button("[ + ENREGISTRER LES RÉGLAGES ACTUELS ]") { askProfileName() }, block(top = 10))
+
+        // --- Couleur ---
+        section(col, "COULEUR")
+        for (m in Filter.MODES) {
+            val b = button(m.label) {
+                Prefs.setMode(this, m.value)
+                live(system = true)
+            }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+            col.addView(b, block(top = 8))
+            syncs += {
+                val on = Prefs.mode(this) == m.value
+                b.text = (if (on) "(•) " else "( ) ") + m.label
+                style(b, on)
+            }
+        }
+        addToggle(col, "Teinte ambre (Éclairage nocturne)", { Prefs.amber(this) }, { Prefs.setAmber(this, it) }, system = true)
+        addSlider(col, "TEINTE", " K", Filter.TEMP_MIN, Filter.TEMP_MAX, 50, "orange profond  <->  jaune pâle",
+            { Prefs.temperature(this) }, { Prefs.setTemperature(this, it) }, system = true)
+
+        // --- Image ---
+        section(col, "IMAGE")
+        addSlider(col, "LUMINOSITÉ", " %", 30, 100, 1, null,
+            { Prefs.white(this) }, { Prefs.setWhite(this, it) })
+        addSlider(col, "LUEUR DES NOIRS", " %", 0, 25, 1, "contraste fort  <->  noirs qui brillent",
+            { Prefs.black(this) }, { Prefs.setBlack(this, it) })
+        addSlider(col, "LIGNES DE BALAYAGE", " %", 0, 60, 1, null,
+            { Prefs.scanlines(this) }, { Prefs.setScanlines(this, it) })
+        addSlider(col, "MASQUE DE PHOSPHORE", " %", 0, 40, 1, "trame verticale, façon Trinitron",
+            { Prefs.mask(this) }, { Prefs.setMask(this, it) })
+        addSlider(col, "VIGNETTAGE", " %", 0, 80, 1, "bords assombris, comme un tube bombé",
+            { Prefs.vignette(this) }, { Prefs.setVignette(this, it) })
+        addSlider(col, "GRAIN", " %", 0, 20, 1, "bruit léger, renouvelé 5 fois par seconde",
+            { Prefs.grain(this) }, { Prefs.setGrain(this, it) })
+
+        // --- Animation ---
+        section(col, "ANIMATION")
+        addToggle(col, "Bande de balayage animée", { Prefs.roll(this) }, { Prefs.setRoll(this, it) })
+        addSlider(col, "VITESSE", " s", 2, 20, 1, "rapide  <->  lent",
+            { Prefs.rollSpeed(this) }, { Prefs.setRollSpeed(this, it) })
+        addSlider(col, "ÉCLAT DE LA BANDE", " %", 0, 30, 1, null,
+            { Prefs.rollIntensity(this) }, { Prefs.setRollIntensity(this, it) })
+        addSlider(col, "ÉPAISSEUR", " %", 1, 10, 1, "fine  <->  large",
+            { Prefs.rollSize(this) }, { Prefs.setRollSize(this, it) })
+        addSlider(col, "SCINTILLEMENT", " %", 0, 10, 1, null,
+            { Prefs.flicker(this) }, { Prefs.setFlicker(this, it) })
+        addToggle(col, "Allumage CRT quand l'écran s'allume", { Prefs.crtOn(this) }, { Prefs.setCrtOn(this, it) })
+
+        // --- Exceptions ---
+        section(col, "EXCEPTIONS")
+        col.addView(text("Dans ces apps, les couleurs redeviennent normales. Les effets (lignes, bande…) restent.", 12f, DIM))
+        exceptionsButton = button("") { pickExceptions() }
+        col.addView(exceptionsButton, block(top = 10))
+
+        col.addView(button("[ RÉGLAGES PAR DÉFAUT ]") { resetSettings() }, block(top = 30))
 
         col.addView(
             text(
                 "Astuces\n" +
-                    "• Ajoute la tuile « Greenscale » dans les Réglages rapides.\n" +
+                    "• Ajoute les tuiles « Greenscale » (marche/arrêt) et « Profil »\n" +
+                    "  (profil suivant) dans les Réglages rapides.\n" +
                     "• Le filtre reste actif après un redémarrage.\n" +
-                    "• L'Éclairage nocturne est utilisé pour l'ambre : tes réglages\n" +
-                    "  habituels sont restaurés quand tu désactives le filtre.\n" +
-                    "• L'intensité de la correction se règle dans Paramètres →\n" +
-                    "  Accessibilité → Correction des couleurs.\n" +
-                    "• L'animation consomme de la batterie : elle s'arrête écran\n" +
-                    "  éteint, et tu peux la couper avec la case ci-dessus.\n" +
-                    "• Protection OLED : les lignes de balayage se décalent d'un\n" +
-                    "  pixel toutes les 15 s, pour une usure uniforme de l'écran.",
+                    "• L'ambre utilise l'Éclairage nocturne : tes réglages habituels\n" +
+                    "  sont restaurés quand tu désactives le filtre.\n" +
+                    "• Bande, scintillement et grain consomment un peu de batterie ;\n" +
+                    "  tout s'arrête écran éteint.\n" +
+                    "• Les lignes et le masque se décalent d'un pixel toutes les 15 s.",
                 12f, DIM
             ),
             block(top = 28)
@@ -351,6 +404,68 @@ class MainActivity : Activity() {
     }
 
     // ---------- Petits outils d'interface ----------
+
+    private fun section(col: LinearLayout, title: String) {
+        col.addView(text(title, 13f, DIM).apply { letterSpacing = 0.1f }, block(top = 32))
+    }
+
+    private fun addSlider(
+        col: LinearLayout,
+        title: String,
+        unit: String,
+        min: Int,
+        max: Int,
+        step: Int,
+        hint: String?,
+        get: () -> Int,
+        set: (Int) -> Unit,
+        system: Boolean = false
+    ) {
+        val label = text("", 14f)
+        col.addView(label, block(top = 18))
+        if (hint != null) col.addView(text(hint, 11f, DIM))
+        val bar = SeekBar(this).apply {
+            this.max = (max - min) / step
+            progressTintList = ColorStateList.valueOf(FG)
+            thumbTintList = ColorStateList.valueOf(FG)
+            progressBackgroundTintList = ColorStateList.valueOf(DIM)
+        }
+        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    set(min + p * step)
+                    live(system)
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar) {}
+            override fun onStopTrackingTouch(sb: SeekBar) {}
+        })
+        col.addView(bar, block(top = 6))
+        syncs += {
+            val v = get()
+            label.text = "$title ".padEnd(21, '.') + " $v$unit"
+            bar.progress = (v - min) / step
+        }
+    }
+
+    private fun addToggle(
+        col: LinearLayout,
+        label: String,
+        get: () -> Boolean,
+        set: (Boolean) -> Unit,
+        system: Boolean = false
+    ) {
+        val b = button("") {
+            set(!get())
+            live(system)
+        }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+        col.addView(b, block(top = 10))
+        syncs += {
+            val on = get()
+            b.text = (if (on) "[x] " else "[ ] ") + label
+            style(b, on)
+        }
+    }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -383,29 +498,5 @@ class MainActivity : Activity() {
         background = border()
         isClickable = true
         setOnClickListener { onClick() }
-    }
-
-    private fun slider(
-        min: Int,
-        max: Int,
-        step: Int,
-        current: () -> Int,
-        onChange: (Int) -> Unit
-    ) = SeekBar(this).apply {
-        this.max = (max - min) / step
-        progress = (current() - min) / step
-        progressTintList = ColorStateList.valueOf(FG)
-        thumbTintList = ColorStateList.valueOf(FG)
-        progressBackgroundTintList = ColorStateList.valueOf(DIM)
-        // Utilisé par refresh() pour recaler le curseur (ex. après « Réglages par défaut »).
-        val bar = this
-        sliderSyncs += { bar.progress = (current() - min) / step }
-        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
-                if (fromUser) onChange(min + p * step)
-            }
-            override fun onStartTrackingTouch(sb: SeekBar) {}
-            override fun onStopTrackingTouch(sb: SeekBar) {}
-        })
     }
 }
