@@ -80,6 +80,7 @@ class OverlayService : AccessibilityService() {
     private var shifting = false
     private var graining = false
     private var foregroundPkg: String? = null
+    private var lastInSchedule: Boolean? = null
 
     private val shiftTask = object : Runnable {
         override fun run() {
@@ -118,10 +119,14 @@ class OverlayService : AccessibilityService() {
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     screenOn = true
+                    checkSchedule(force = true)
                     updateAnimation()
                     playCrtOn()
                 }
                 Intent.ACTION_USER_PRESENT -> playCrtOn() // filet de sécurité
+                // Chaque minute (écran allumé) et à chaque changement d'heure : plage horaire.
+                Intent.ACTION_TIME_TICK -> checkSchedule(force = false)
+                Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> checkSchedule(force = true)
             }
         }
     }
@@ -133,6 +138,9 @@ class OverlayService : AccessibilityService() {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -168,6 +176,16 @@ class OverlayService : AccessibilityService() {
         val pkg = foregroundPkg
         val suspend = Prefs.isActive(this) && pkg != null && pkg in Prefs.exceptions(this)
         Filter.setColorSuspended(this, suspend)
+    }
+
+    /** Plage horaire : on ne réécrit les réglages qu'au moment où on entre ou sort de la plage. */
+    private fun checkSchedule(force: Boolean) {
+        if (!Prefs.isActive(this)) return
+        val inside = Filter.inSchedule(this)
+        if (force || inside != lastInSchedule) {
+            lastInSchedule = inside
+            runCatching { Filter.applySystem(this) }
+        }
     }
 
     override fun onInterrupt() {}

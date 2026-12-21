@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.Settings
 import org.json.JSONObject
+import java.util.Calendar
 
 /**
  * Couleur, sans root, par réglages système :
@@ -35,6 +36,23 @@ object Filter {
     const val TEMP_MIN = 1800
     const val TEMP_MAX = 4200
 
+    /** Vrai si la couleur doit être appliquée maintenant (interrupteur, plage horaire, exceptions). */
+    fun colorWanted(c: Context) = Prefs.color(c) && inSchedule(c) && !colorSuspended
+
+    /** Plage horaire de la couleur. Gère les plages qui passent minuit (ex. 21:00 → 07:00). */
+    fun inSchedule(c: Context): Boolean {
+        if (!Prefs.schedule(c)) return true
+        val now = Calendar.getInstance()
+        val minutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+        val start = Prefs.scheduleStart(c)
+        val end = Prefs.scheduleEnd(c)
+        return when {
+            start == end -> true
+            start < end -> minutes in start until end
+            else -> minutes >= start || minutes < end
+        }
+    }
+
     /** Vrai quand l'app au premier plan est une exception : couleurs normales, effets conservés. */
     @Volatile
     var colorSuspended = false
@@ -62,7 +80,7 @@ object Filter {
     fun applySystem(c: Context) {
         if (!Prefs.isActive(c) || !hasPermission(c)) return
         val r = c.contentResolver
-        if (colorSuspended) {
+        if (!colorWanted(c)) {
             Settings.Secure.putInt(r, DALTONIZER_ENABLED, 0)
             Settings.Secure.putInt(r, NIGHT_ACTIVATED, 0)
             return
@@ -149,6 +167,7 @@ object Prefs {
         "flicker" to 0,         // scintillement (%)
     )
     private val BOOLS = linkedMapOf(
+        "color" to true,  // filtre de couleur (sinon : effets seuls)
         "amber" to true,  // teinte ambre
         "roll" to true,   // bande de balayage animée
         "crt_on" to false // animation d'allumage
@@ -184,12 +203,22 @@ object Prefs {
     fun flicker(c: Context) = i(c, "flicker")
     fun setFlicker(c: Context, v: Int) = setI(c, "flicker", v)
 
+    fun color(c: Context) = b(c, "color")
+    fun setColor(c: Context, v: Boolean) = setB(c, "color", v)
     fun amber(c: Context) = b(c, "amber")
     fun setAmber(c: Context, v: Boolean) = setB(c, "amber", v)
     fun roll(c: Context) = b(c, "roll")
     fun setRoll(c: Context, v: Boolean) = setB(c, "roll", v)
     fun crtOn(c: Context) = b(c, "crt_on")
     fun setCrtOn(c: Context, v: Boolean) = setB(c, "crt_on", v)
+
+    // Plage horaire de la couleur (réglage global, hors profils). Heures en minutes depuis minuit.
+    fun schedule(c: Context) = sp(c).getBoolean("schedule", false)
+    fun setSchedule(c: Context, v: Boolean) = sp(c).edit().putBoolean("schedule", v).apply()
+    fun scheduleStart(c: Context) = sp(c).getInt("schedule_start", 21 * 60)
+    fun setScheduleStart(c: Context, v: Int) = sp(c).edit().putInt("schedule_start", v).apply()
+    fun scheduleEnd(c: Context) = sp(c).getInt("schedule_end", 7 * 60)
+    fun setScheduleEnd(c: Context, v: Int) = sp(c).edit().putInt("schedule_end", v).apply()
 
     fun isActive(c: Context) = sp(c).getBoolean("active", false)
     fun setActive(c: Context, v: Boolean) = sp(c).edit().putBoolean("active", v).apply()

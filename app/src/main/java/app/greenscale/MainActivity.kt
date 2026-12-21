@@ -2,6 +2,7 @@ package app.greenscale
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.TimePickerDialog
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -328,6 +329,7 @@ class MainActivity : Activity() {
 
         // --- Couleur ---
         section(col, "COULEUR")
+        addToggle(col, "Filtre de couleur (décoché : effets seuls)", { Prefs.color(this) }, { Prefs.setColor(this, it) }, system = true)
         for (m in Filter.MODES) {
             val b = button(m.label) {
                 Prefs.setMode(this, m.value)
@@ -343,6 +345,30 @@ class MainActivity : Activity() {
         addToggle(col, "Teinte ambre (Éclairage nocturne)", { Prefs.amber(this) }, { Prefs.setAmber(this, it) }, system = true)
         addSlider(col, "TEINTE", " K", Filter.TEMP_MIN, Filter.TEMP_MAX, 50, "orange profond  <->  jaune pâle",
             { Prefs.temperature(this) }, { Prefs.setTemperature(this, it) }, system = true)
+
+        // --- Plage horaire ---
+        section(col, "PLAGE HORAIRE")
+        col.addView(text("La couleur ne s'applique que pendant cette plage. Les effets restent toute la journée.", 12f, DIM))
+        addToggle(col, "Couleur seulement sur une plage horaire", { Prefs.schedule(this) }, { Prefs.setSchedule(this, it) }, system = true)
+        val startButton = button("") {
+            pickTime(Prefs.scheduleStart(this)) { Prefs.setScheduleStart(this, it) }
+        }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+        col.addView(startButton, block(top = 10))
+        val endButton = button("") {
+            pickTime(Prefs.scheduleEnd(this)) { Prefs.setScheduleEnd(this, it) }
+        }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+        col.addView(endButton, block(top = 8))
+        val scheduleState = text("", 13f)
+        col.addView(scheduleState, block(top = 8))
+        syncs += {
+            startButton.text = "DÉBUT ....... ${hhmm(Prefs.scheduleStart(this))}"
+            endButton.text = "FIN ......... ${hhmm(Prefs.scheduleEnd(this))}"
+            scheduleState.text = when {
+                !Prefs.schedule(this) -> "> plage désactivée : couleur toute la journée"
+                Filter.inSchedule(this) -> "> maintenant : dans la plage, couleur active"
+                else -> "> maintenant : hors plage, effets seuls"
+            }
+        }
 
         // --- Image ---
         section(col, "IMAGE")
@@ -390,7 +416,9 @@ class MainActivity : Activity() {
                     "  sont restaurés quand tu désactives le filtre.\n" +
                     "• Bande, scintillement et grain consomment un peu de batterie ;\n" +
                     "  tout s'arrête écran éteint.\n" +
-                    "• Les lignes et le masque se décalent d'un pixel toutes les 15 s.",
+                    "• Les lignes et le masque se décalent d'un pixel toutes les 15 s.\n" +
+                    "• La plage horaire est vérifiée chaque minute écran allumé,\n" +
+                    "  et à chaque allumage de l'écran.",
                 12f, DIM
             ),
             block(top = 28)
@@ -466,6 +494,22 @@ class MainActivity : Activity() {
             style(b, on)
         }
     }
+
+    private fun pickTime(current: Int, onPicked: (Int) -> Unit) {
+        TimePickerDialog(
+            this,
+            android.R.style.Theme_DeviceDefault_Dialog_Alert,
+            { _, hour, minute ->
+                onPicked(hour * 60 + minute)
+                live(system = true)
+            },
+            current / 60,
+            current % 60,
+            true
+        ).show()
+    }
+
+    private fun hhmm(minutes: Int) = "%02d:%02d".format(minutes / 60, minutes % 60)
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
