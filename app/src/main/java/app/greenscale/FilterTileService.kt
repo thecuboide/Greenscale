@@ -35,6 +35,7 @@ class FilterTileService : TileService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             tile.subtitle = when {
                 !active -> "Désactivé"
+                !Filter.colorWanted(this) && Filter.nightWanted(this) -> "Ambre + effets"
                 !Filter.colorWanted(this) -> "Effets seuls"
                 else -> Profiles.current(this) ?: "Actif"
             }

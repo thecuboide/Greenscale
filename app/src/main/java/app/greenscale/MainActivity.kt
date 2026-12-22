@@ -343,6 +343,7 @@ class MainActivity : Activity() {
             }
         }
         addToggle(col, "Teinte ambre (Éclairage nocturne)", { Prefs.amber(this) }, { Prefs.setAmber(this, it) }, system = true)
+        addToggle(col, "Ambre permanent (même sans filtre de couleur ni plage horaire)", { Prefs.amberAlways(this) }, { Prefs.setAmberAlways(this, it) }, system = true)
         addSlider(col, "TEINTE", " K", Filter.TEMP_MIN, Filter.TEMP_MAX, 50, "orange profond  <->  jaune pâle",
             { Prefs.temperature(this) }, { Prefs.setTemperature(this, it) }, system = true)
 
@@ -366,6 +367,7 @@ class MainActivity : Activity() {
             scheduleState.text = when {
                 !Prefs.schedule(this) -> "> plage désactivée : couleur toute la journée"
                 Filter.inSchedule(this) -> "> maintenant : dans la plage, couleur active"
+                Filter.nightWanted(this) -> "> maintenant : hors plage, ambre + effets"
                 else -> "> maintenant : hors plage, effets seuls"
             }
         }

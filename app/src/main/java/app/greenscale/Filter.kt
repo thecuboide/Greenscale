@@ -39,6 +39,13 @@ object Filter {
     /** Vrai si la couleur doit être appliquée maintenant (interrupteur, plage horaire, exceptions). */
     fun colorWanted(c: Context) = Prefs.color(c) && inSchedule(c) && !colorSuspended
 
+    /**
+     * Éclairage nocturne (ambre) : suit le filtre de couleur, ou reste allumé en permanence
+     * (« toujours ») tant que Greenscale est actif. Les exceptions par app le coupent dans tous les cas.
+     */
+    fun nightWanted(c: Context) =
+        Prefs.amber(c) && !colorSuspended && (Prefs.amberAlways(c) || colorWanted(c))
+
     /** Plage horaire de la couleur. Gère les plages qui passent minuit (ex. 21:00 → 07:00). */
     fun inSchedule(c: Context): Boolean {
         if (!Prefs.schedule(c)) return true
@@ -80,14 +87,13 @@ object Filter {
     fun applySystem(c: Context) {
         if (!Prefs.isActive(c) || !hasPermission(c)) return
         val r = c.contentResolver
-        if (!colorWanted(c)) {
+        if (colorWanted(c)) {
+            Settings.Secure.putInt(r, DALTONIZER_MODE, Prefs.mode(c))
+            Settings.Secure.putInt(r, DALTONIZER_ENABLED, 1)
+        } else {
             Settings.Secure.putInt(r, DALTONIZER_ENABLED, 0)
-            Settings.Secure.putInt(r, NIGHT_ACTIVATED, 0)
-            return
         }
-        Settings.Secure.putInt(r, DALTONIZER_MODE, Prefs.mode(c))
-        Settings.Secure.putInt(r, DALTONIZER_ENABLED, 1)
-        if (Prefs.amber(c)) {
+        if (nightWanted(c)) {
             Settings.Secure.putInt(r, NIGHT_AUTO_MODE, 0) // pas de programmation : reste allumé
             Settings.Secure.putInt(r, NIGHT_TEMPERATURE, Prefs.temperature(c))
             Settings.Secure.putInt(r, NIGHT_ACTIVATED, 1)
@@ -169,6 +175,7 @@ object Prefs {
     private val BOOLS = linkedMapOf(
         "color" to true,  // filtre de couleur (sinon : effets seuls)
         "amber" to true,  // teinte ambre
+        "amber_always" to false, // ambre permanent, indépendant du filtre de couleur
         "roll" to true,   // bande de balayage animée
         "crt_on" to false // animation d'allumage
     )
@@ -205,6 +212,8 @@ object Prefs {
 
     fun color(c: Context) = b(c, "color")
     fun setColor(c: Context, v: Boolean) = setB(c, "color", v)
+    fun amberAlways(c: Context) = b(c, "amber_always")
+    fun setAmberAlways(c: Context, v: Boolean) = setB(c, "amber_always", v)
     fun amber(c: Context) = b(c, "amber")
     fun setAmber(c: Context, v: Boolean) = setB(c, "amber", v)
     fun roll(c: Context) = b(c, "roll")

@@ -11,8 +11,8 @@ android {
         applicationId = "app.greenscale"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "3.1"
+        versionCode = 9
+        versionName = "3.2"
     }
 
     // Clé fixe : les nouvelles versions s'installent par-dessus l'ancienne.
